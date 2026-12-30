@@ -1,4 +1,7 @@
 <?php
+// CLOUD Documentum:
+//   DevGroup: backend-core-php8
+//   DevUnit: /cloud-development/frameworks/php
 //
 //  FPDF_TPL - Version 1.2.3
 //
@@ -299,7 +302,7 @@ class FPDF_TPL extends FPDF {
     ) {
         if (is_subclass_of($this, 'TCPDF')) {
             $args = func_get_args();
-            return call_user_func_array(array($this, 'TCPDF::Image'), $args);
+            return call_user_func_array(array($this, 'FPDF::Image'), $args);
         }
         
         $ret = parent::Image($file, $x, $y, $w, $h, $type, $link);

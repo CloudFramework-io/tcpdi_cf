@@ -1,6 +1,9 @@
 <?php
+// CLOUD Documentum:
+//   DevGroup: backend-core-php8
+//   DevUnit: /cloud-development/frameworks/php
 //
-//  TCPDI_CF Version 1.0.2 based on propa/tcpdi
+//  TCPDI_CF Version 1.0.5 based on propa/tcpdi
 //
 //  TCPDI - Version 1.1
 //  Based on FPDI - Version 1.4.4
@@ -24,6 +27,113 @@
 class FPDF extends TCPDF {
 
     var $_version ='cloudframework-io/tcpdi - https://cloudframework.io';
+
+    //region LOCAL RESOURCES: every file (image, style sheet, font, attachment, source PDF) is read from a local path
+    /**
+     * True when $path is a plain local path. A stream wrapper (scheme://) or a network path (//host, \\host) is not.
+     * The log names the operation, never the path.
+     *
+     * @param string $path
+     * @param string $operation name written in the log
+     * @return bool
+     * @protected
+     */
+    protected function isLocalPath($path, $operation) {
+        if (is_array($path)) return true;
+        $path = ltrim((string)$path, "* \t\n\r\0\x0B");
+        if (strpos($path, '://') === false && !preg_match('%^[/\\\\]{2}%', $path)) return true;
+        error_log('TCPDI_CF: '.$operation.' only reads local files');
+        return false;
+    }
+
+    /**
+     * For the operations with no answer for a resource that cannot be opened: the document would go out incomplete.
+     * It throws instead of calling Error(), which by default ends the script (K_TCPDF_THROW_EXCEPTION_ERROR).
+     *
+     * @throws TcpdiLocalPathException
+     * @protected
+     */
+    protected function requireLocalPath($path, $operation) {
+        if (!$this->isLocalPath($path, $operation)) throw new TcpdiLocalPathException('TCPDI_CF: '.$operation.' only reads local files');
+    }
+
+    /** Image() answers false when this answers false. */
+    protected function fileExists($file) {
+        return $this->isLocalPath($file, 'Image') && parent::fileExists($file);
+    }
+
+    /** Style sheets, SVG, EPS and attachments. */
+    protected function getCachedFileContents($file) {
+        if (!$this->isLocalPath($file, 'File')) return false;
+        // TCPDF looks for a missing path in the URL of the running script too: here it is only looked for on disk
+        $script_uri = isset($_SERVER['SCRIPT_URI']) ? $_SERVER['SCRIPT_URI'] : null;
+        unset($_SERVER['SCRIPT_URI']);
+        $content = parent::getCachedFileContents($file);
+        if ($script_uri !== null) $_SERVER['SCRIPT_URI'] = $script_uri;
+        return $content;
+    }
+
+    /**
+     * Only bitmaps: a vector image goes through ImageSVG() or ImageEps(), which draw it without external renderers.
+     * It answers false, as TCPDF does with an image it cannot process.
+     */
+    public function Image($file, $x=null, $y=null, $w=0, $h=0, $type='', $link='', $align='', $resize=false, $dpi=300, $palign='', $ismask=false, $imgmask=false, $border=0, $fitbox=false, $hidden=false, $fitonpage=false, $alt=false, $altimgs=array()) {
+        if ($this->state == 2 && !empty($file) && !$this->isBitmap($file, $w, $h)) return false;
+        return parent::Image($file, $x, $y, $w, $h, $type, $link, $align, $resize, $dpi, $palign, $ismask, $imgmask, $border, $fitbox, $hidden, $fitonpage, $alt, $altimgs);
+    }
+
+    /** As Image(): false when $file is not local. */
+    public function ImageSVG($file, $x=null, $y=null, $w=0, $h=0, $link='', $align='', $palign='', $border=0, $fitonpage=false) {
+        if (!empty($file) && $file[0] !== '@' && !$this->isLocalPath($file, 'ImageSVG')) return false;
+        return parent::ImageSVG($file, $x, $y, $w, $h, $link, $align, $palign, $border, $fitonpage);
+    }
+
+    /** As Image(): false when $file is not local. */
+    public function ImageEps($file, $x=null, $y=null, $w=0, $h=0, $link='', $useBoundingBox=true, $align='', $palign='', $border=0, $fitonpage=false, $fixoutvals=false) {
+        if (!empty($file) && $file[0] !== '@' && !$this->isLocalPath($file, 'ImageEps')) return false;
+        return parent::ImageEps($file, $x, $y, $w, $h, $link, $useBoundingBox, $align, $palign, $border, $fitonpage, $fixoutvals);
+    }
+
+    /** @protected */
+    protected function isBitmap($file, $w, $h) {
+        if ($file[0] === '@') {
+            $size = @getimagesizefromstring(substr($file, 1));
+        } else {
+            if ($file[0] === '*') $file = substr($file, 1);
+            if (!$this->fileExists($file)) return false;
+            $size = @getimagesize($file);
+        }
+        // without dimensions TCPDF raises its own error for an image it cannot measure
+        if ($size === false) $bitmap = !($w > 0 && $h > 0);
+        else $bitmap = in_array($size['mime'], array('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/heif', 'image/bmp', 'image/x-ms-bmp', 'image/tiff', 'image/psd', 'image/jp2', 'image/vnd.wap.wbmp', 'image/vnd.microsoft.icon'), true);
+        if (!$bitmap) error_log('TCPDI_CF: Image only draws bitmaps');
+        return $bitmap;
+    }
+
+    public function AddFont($family, $style='', $fontfile='', $subset='default') {
+        $this->requireLocalPath($family, 'AddFont');
+        $this->requireLocalPath($fontfile, 'AddFont');
+        return parent::AddFont($family, $style, $fontfile, $subset);
+    }
+
+    public function Annotation($x, $y, $w, $h, $text, $opt=array('Subtype'=>'Text'), $spaces=0) {
+        if (isset($opt['FS'])) $this->requireLocalPath($opt['FS'], 'Annotation');
+        foreach (array('i', 'ri', 'ix') as $icon)
+            if (isset($opt['mk'][$icon])) $this->requireLocalPath($opt['mk'][$icon], 'Annotation');
+        return parent::Annotation($x, $y, $w, $h, $text, $opt, $spaces);
+    }
+
+    public function EmbedFile($opt) {
+        if (isset($opt['FS'])) $this->requireLocalPath($opt['FS'], 'EmbedFile');
+        return parent::EmbedFile($opt);
+    }
+
+    public function hyphenateText($text, $patterns, $dictionary=array(), $leftmin=1, $rightmin=2, $charmin=1, $charmax=8) {
+        $this->requireLocalPath($patterns, 'hyphenateText');
+        return parent::hyphenateText($text, $patterns, $dictionary, $leftmin, $rightmin, $charmin, $charmax);
+    }
+    //endregion
+
     /**
      * Adds some Metadata information (Document Information Dictionary)
      * (see Chapter 14.3.3 Document Information Dictionary of PDF32000_2008.pdf Reference)
@@ -334,6 +444,7 @@ class FPDF extends TCPDF {
         return $oid;
     }
 }
+class TcpdiLocalPathException extends Exception {}
 require_once('fpdf_tpl.php');
 require_once('tcpdi_parser.php');
 class TCPDI_CF extends FPDF_TPL {
@@ -445,6 +556,7 @@ class TCPDI_CF extends FPDF_TPL {
      * @return fpdi_pdf_parser
      */
     function _getPdfParser($filename) {
+        $this->requireLocalPath($filename, 'setSourceFile');
         $data = file_get_contents($filename);
     	return new tcpdi_parser($data, $filename);
     }
